@@ -18,11 +18,16 @@ AI-powered career toolkit for job search, interview prep, LinkedIn optimization 
    npm install
    ```
 2. Copy `.env.example` to `.env.local` and fill in your values:
-   - `VITE_GEMINI_API_KEY` — Gemini API key *(optional if users provide their own key in Settings)*
    - `VITE_SUPABASE_URL` — Supabase project URL
    - `VITE_SUPABASE_ANON_KEY` — Supabase anon/publishable key
    - `VITE_PAYPAL_CLIENT_ID` — *(optional)* PayPal client ID for checkout
-3. Start the dev server:
+3. Deploy the Gemini Edge Function secret in Supabase (so your Gemini key stays server-side):
+   ```bash
+   supabase secrets set GEMINI_API_KEY=your_gemini_api_key_here
+   supabase functions deploy gemini
+   ```
+   *(Users can also optionally enter their own Gemini key in **Settings → BYOK**.)*
+4. Start the dev server:
    ```bash
    npm run dev
    ```
@@ -48,11 +53,11 @@ AI-powered career toolkit for job search, interview prep, LinkedIn optimization 
 
 ## Deploying on Vercel
 1. Add the following **Environment Variables** in **Vercel → Project Settings → Environment Variables** (for Production, Preview, and Development as needed):
-   - `VITE_GEMINI_API_KEY`
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
    - `VITE_PAYPAL_CLIENT_ID` *(optional)*
-2. Trigger a **Redeploy** so Vite bakes the `VITE_*` variables into the build.
+2. Do **not** add `VITE_GEMINI_API_KEY` in Vercel — keep `GEMINI_API_KEY` only in Supabase Edge Function secrets.
+3. Trigger a **Redeploy** so Vite bakes the `VITE_*` variables into the build.
 
 ## Security Notes
 - Any `VITE_*` variable is bundled into the public client JavaScript. For public production traffic, proxy Gemini API requests through a backend or serverless/edge function instead of exposing `VITE_GEMINI_API_KEY`.

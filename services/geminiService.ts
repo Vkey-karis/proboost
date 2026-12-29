@@ -1,5 +1,6 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
+import { supabase, isSupabaseConfigured } from './supabaseClient.ts';
 import type {
   Persona,
   InputType,
@@ -20,25 +21,51 @@ import type {
 } from '../types.ts';
 
 /**
- * Dynamically gets the best available API Key.
- * Priority: 1. LocalStorage (User Provided), 2. Environment Variable
+ * Gets a user-supplied BYOK API key from localStorage (if provided).
+ * Platform requests are proxied through the Supabase Edge Function (`gemini`)
+ * so the server-side GEMINI_API_KEY is never exposed in the browser bundle.
  */
-const getApiKey = () => {
-  // First, check if user has provided their own API key in settings
+const getUserByokKey = (): string | null => {
   const userKey = localStorage.getItem('PROBOOST_USER_API_KEY');
-  if (userKey && userKey.trim().length > 10) return userKey;
-
-  // Fall back to environment variable (VITE_ prefix for client-side access)
-  const envKey = import.meta.env.VITE_GEMINI_API_KEY;
-  return envKey;
+  if (userKey && userKey.trim().length > 10) return userKey.trim();
+  return null;
 };
 
-const getAIClient = () => {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error("No API Key found. Please add one in Settings or contact support.");
+const getByokClient = (): GoogleGenAI | null => {
+  const apiKey = getUserByokKey();
+  return apiKey ? new GoogleGenAI({ apiKey }) : null;
+};
+
+const invokeGeminiProxy = async <T>(body: Record<string, unknown>): Promise<T> => {
+  if (!isSupabaseConfigured) {
+    throw new Error("Supabase is not configured. Configure .env.local or add your own Gemini API key in Settings.");
   }
-  return new GoogleGenAI({ apiKey });
+  const { data, error } = await supabase.functions.invoke('gemini', { body });
+  if (error) {
+    throw new Error(error.message || "AI request failed. Please sign in and try again.");
+  }
+  if (data && typeof data === 'object' && 'error' in data && (data as { error?: string }).error) {
+    throw new Error((data as { error: string }).error);
+  }
+  return data as T;
+};
+
+const callGeminiContent = async (params: { model: string; contents: unknown; config?: Record<string, unknown> }): Promise<{ text: string; candidates?: any[] }> => {
+  const byokClient = getByokClient();
+  if (byokClient) {
+    const response = await executeSafe(() => byokClient.models.generateContent(params as never));
+    return { text: response.text || '', candidates: response.candidates };
+  }
+  return executeSafe(() => invokeGeminiProxy({ action: 'generateContent', ...params }));
+};
+
+const callGeminiImages = async (params: { model: string; prompt: string; config?: Record<string, unknown> }): Promise<{ generatedImages: any[] }> => {
+  const byokClient = getByokClient();
+  if (byokClient) {
+    const response = await executeSafe(() => byokClient.models.generateImages(params as never));
+    return { generatedImages: response.generatedImages || [] };
+  }
+  return executeSafe(() => invokeGeminiProxy({ action: 'generateImages', ...params }));
 };
 
 const FAST_MODEL = 'gemini-flash-lite-latest';
@@ -132,18 +159,16 @@ const ROI_PROMPT_TEMPLATE = `
 `;
 
 export const translateContent = async (text: string, targetLanguage: string): Promise<string> => {
-  const ai = getAIClient();
   const prompt = `Please translate this for me into ${targetLanguage}. Keep it very friendly and simple. TEXT: ${text}`;
   try {
-    const response = await executeSafe(() => ai.models.generateContent({ model: FAST_MODEL, contents: prompt }));
+    const response = await callGeminiContent({ model: FAST_MODEL, contents: prompt });
     return response.text || text;
   } catch (error) { throw new Error("Translation failed."); }
 };
 
 export const generateLinkedInPosts = async (inputType: InputType, inputText: string, persona: Persona, wordCount: number, tone: string = 'Professional'): Promise<GeneratedContent> => {
-  const ai = getAIClient();
   const prompt = `Help me write 3 simple LinkedIn posts for a ${persona}. INPUT: "${inputText}" TONE: ${tone}. Use about ${wordCount} words. ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -163,7 +188,7 @@ export const generateLinkedInPosts = async (inputType: InputType, inputText: str
         }
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
@@ -254,8 +279,6 @@ The answer should:
 `;
 
 export const generateApplicationAssets = async (jobDescription: string, resumeInfo: string, userEmail: string, template: ProfileTemplate = 'modern', atsCompliance: boolean = false, targetJobTitle: string = ''): Promise<ApplicationAssets> => {
-  const ai = getAIClient();
-
   const prompt = `
     TASK: Generate a complete career application package.
     
@@ -285,7 +308,7 @@ export const generateApplicationAssets = async (jobDescription: string, resumeIn
     ${ROI_PROMPT_TEMPLATE}
   `;
 
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: PRO_THINKING_MODEL,
     contents: prompt,
     config: {
@@ -314,15 +337,14 @@ export const generateApplicationAssets = async (jobDescription: string, resumeIn
         required: ['coverLetter', 'resume', 'linkedInHeadline', 'linkedInAbout', 'jobKeywords', 'interviewAnswer', 'roiAnalysis']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 
 export const generateInterviewGuide = async (jobDetails: string, companyName?: string): Promise<InterviewPrepAssets> => {
-  const ai = getAIClient();
   const prompt = `Let's help someone get ready for an interview at ${companyName || 'this company'}. JOB DETAILS: "${jobDetails}" ${READABILITY_GUIDELINES} ${ROI_PROMPT_TEMPLATE}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -359,14 +381,13 @@ export const generateInterviewGuide = async (jobDetails: string, companyName?: s
         required: ['strategicGuide', 'questions', 'companyInsights', 'roi']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const searchLiveJobs = async (profileSummary: string, location: string): Promise<JobSearchResult> => {
-  const ai = getAIClient();
   const prompt = `Please find 5 active jobs for someone who says: "${profileSummary}" in "${location}". Give them some simple advice too. ${ROI_PROMPT_TEMPLATE} ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -405,14 +426,13 @@ export const searchLiveJobs = async (profileSummary: string, location: string): 
         required: ['jobs', 'marketAnalysis', 'roi']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const generateTrendingPosts = async (topic: string, persona: Persona): Promise<TrendingPostResult> => {
-  const ai = getAIClient();
   const prompt = `Find 3 fun news items about "${topic}" and let's write simple posts for a ${persona}. ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -450,14 +470,13 @@ export const generateTrendingPosts = async (topic: string, persona: Persona): Pr
         required: ['posts', 'sources']
       }
     },
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const optimizeLinkedInProfile = async (profile: any, goal: string): Promise<OptimizedProfile> => {
-  const ai = getAIClient();
   const prompt = `Let's make this LinkedIn profile look great. GOAL: ${goal}. ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: PRO_THINKING_MODEL,
     contents: prompt,
     config: {
@@ -476,14 +495,13 @@ export const optimizeLinkedInProfile = async (profile: any, goal: string): Promi
         required: ['headline', 'about', 'elevatorPitch', 'optimizedEducation', 'optimizedSkills', 'keywords']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const generateCaseStudy = async (problem: string, solution: string, result: string): Promise<CaseStudyAssets> => {
-  const ai = getAIClient();
   const prompt = `Turn this win into a short, simple story: ${problem}, ${solution}, ${result}. ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -494,14 +512,13 @@ export const generateCaseStudy = async (problem: string, solution: string, resul
         required: ['caseStudy', 'storyTeaser']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const fetchOptimizedJobDescription = async (role: string, industry: string): Promise<JobDescriptionAssets> => {
-  const ai = getAIClient();
   const prompt = `Write a simple job description for a "${role}" in "${industry}". ${READABILITY_GUIDELINES} ${ROI_PROMPT_TEMPLATE}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -527,14 +544,13 @@ export const fetchOptimizedJobDescription = async (role: string, industry: strin
         required: ['jobDescription', 'requirements', 'interviewQuestions', 'roi']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const generateJobPost = async (jt: string, cn: string, desc: string, loc: string, et: string, ad: string, hm: string): Promise<JobPostAssets> => {
-  const ai = getAIClient();
   const prompt = `Write a friendly hiring post for a ${jt} at ${cn}. ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -545,14 +561,13 @@ export const generateJobPost = async (jt: string, cn: string, desc: string, loc:
         required: ['jobDescription', 'linkedInPost']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const generateNetworkingMessage = async (recipientRole: string, context: string, goal: string) => {
-  const ai = getAIClient();
   const prompt = `Write two short, friendly messages for a ${recipientRole}. Goal: ${goal}. Context: ${context}. ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
     config: {
@@ -563,14 +578,13 @@ export const generateNetworkingMessage = async (recipientRole: string, context: 
         required: ['connectionRequest', 'followUp']
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const generateNewProfile = async (type: string, data: any) => {
-  const ai = getAIClient();
   const prompt = `Build a new simple ${type} profile. ${READABILITY_GUIDELINES}`;
-  const response = await executeSafe(() => ai.models.generateContent({
+  const response = await callGeminiContent({
     model: PRO_THINKING_MODEL,
     contents: prompt,
     config: {
@@ -591,25 +605,22 @@ export const generateNewProfile = async (type: string, data: any) => {
         }
       }
     }
-  }));
+  });
   return JSON.parse(response.text.trim());
 };
 
 export const generateProfilePhoto = async (prompt: string) => {
-  const ai = getAIClient();
-  const response = await executeSafe(() => ai.models.generateImages({ model: 'imagen-4.0-generate-001', prompt: `professional linkedin headshot, very friendly person, simple office background, ${prompt}` }));
+  const response = await callGeminiImages({ model: 'imagen-4.0-generate-001', prompt: `professional linkedin headshot, very friendly person, simple office background, ${prompt}` });
   return response.generatedImages[0].image.imageBytes;
 };
 
 export const generateBannerPhoto = async (industry: string, style: string) => {
-  const ai = getAIClient();
-  const response = await executeSafe(() => ai.models.generateImages({ model: 'imagen-4.0-generate-001', prompt: `LinkedIn banner, ${industry}, simple and clean design, ${style}`, config: { aspectRatio: '3:1' } }));
+  const response = await callGeminiImages({ model: 'imagen-4.0-generate-001', prompt: `LinkedIn banner, ${industry}, simple and clean design, ${style}`, config: { aspectRatio: '3:1' } });
   return response.generatedImages[0].image.imageBytes;
 };
 
 export const editProfilePhoto = async (data: string, mime: string, prompt: string) => {
-  const ai = getAIClient();
-  const response = await executeSafe(() => ai.models.generateContent({ model: 'gemini-2.5-flash-image', contents: { parts: [{ inlineData: { data, mimeType: mime } }, { text: `Please make this photo better: ${prompt}. Keep it simple and professional.` }] } }));
-  for (const p of response.candidates[0].content.parts) if (p.inlineData) return p.inlineData.data;
+  const response = await callGeminiContent({ model: 'gemini-2.5-flash-image', contents: { parts: [{ inlineData: { data, mimeType: mime } }, { text: `Please make this photo better: ${prompt}. Keep it simple and professional.` }] } });
+  for (const p of response.candidates?.[0]?.content?.parts || []) if (p.inlineData) return p.inlineData.data;
   throw new Error();
 };
