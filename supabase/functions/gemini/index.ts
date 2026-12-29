@@ -1,0 +1,131 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { GoogleGenAI } from 'npm:@google/genai@^1.20.0';
+
+const ALLOWED_CONTENT_MODELS = new Set([
+  'gemini-flash-lite-latest',
+  'gemini-3-flash-preview',
+  'gemini-3-pro-preview',
+  'gemini-2.5-flash-image',
+]);
+
+const ALLOWED_IMAGE_MODELS = new Set([
+  'imagen-4.0-generate-001',
+]);
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...corsHeaders,
+      'Content-Type': 'application/json',
+    },
+  });
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+
+  if (req.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed' }, 405);
+  }
+
+  const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+
+  if (!geminiApiKey || !supabaseUrl || !supabaseAnonKey) {
+    return jsonResponse({ error: 'Server is missing required configuration.' }, 500);
+  }
+
+  // Require an authenticated Supabase session
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return jsonResponse({ error: 'Unauthorized: missing Authorization header.' }, 401);
+  }
+
+  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: authHeader } },
+  });
+
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) {
+    return jsonResponse({ error: 'Unauthorized: invalid or expired session.' }, 401);
+  }
+
+  let payload: {
+    action?: 'generateContent' | 'generateImages';
+    model?: string;
+    contents?: unknown;
+    prompt?: string;
+    config?: Record<string, unknown>;
+  };
+
+  try {
+    payload = await req.json();
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const { action, model, contents, prompt, config } = payload;
+  if (!action || !model) {
+    return jsonResponse({ error: 'Missing required fields: action and model.' }, 400);
+  }
+
+  const ai = new GoogleGenAI({ apiKey: geminiApiKey });
+
+  try {
+    if (action === 'generateContent') {
+      if (!ALLOWED_CONTENT_MODELS.has(model)) {
+        return jsonResponse({ error: `Model not allowed: ${model}` }, 400);
+      }
+
+      const response = await ai.models.generateContent({
+        model,
+        contents: contents as never,
+        config: config as never,
+      });
+
+      return jsonResponse({
+        text: response.text ?? '',
+        candidates: response.candidates ?? [],
+      });
+    }
+
+    if (action === 'generateImages') {
+      if (!ALLOWED_IMAGE_MODELS.has(model)) {
+        return jsonResponse({ error: `Model not allowed: ${model}` }, 400);
+      }
+
+      if (!prompt || typeof prompt !== 'string') {
+        return jsonResponse({ error: 'Missing required field: prompt.' }, 400);
+      }
+
+      const response = await ai.models.generateImages({
+        model,
+        prompt,
+        config: config as never,
+      });
+
+      return jsonResponse({
+        generatedImages: response.generatedImages ?? [],
+      });
+    }
+
+    return jsonResponse({ error: `Unsupported action: ${action}` }, 400);
+  } catch (err) {
+    console.error('Gemini Edge Function error:', err);
+    const status = typeof (err as { status?: unknown })?.status === 'number'
+      ? (err as { status: number }).status
+      : 500;
+    const message = err instanceof Error ? err.message : 'AI request failed.';
+    return jsonResponse({ error: message }, status >= 400 && status < 600 ? status : 500);
+  }
+});
