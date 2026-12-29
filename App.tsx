@@ -185,7 +185,7 @@ const App: React.FC = () => {
       case FeatureName.Resources:
         return <Resources onSelectFeature={setActiveFeature} onBack={handleBackToDashboard} />;
       case FeatureName.Settings:
-        return <Settings />;
+        return <Settings onSelectFeature={setActiveFeature} />;
       case FeatureName.Privacy:
         return <Legal type="privacy" />;
       case FeatureName.Terms:

@@ -1,21 +1,45 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Button } from './common/Button.tsx';
 import { Input } from './common/Input.tsx';
-
 import { useAppContext } from '../contexts/AppContext.tsx';
+import { useCredits } from '../hooks/useCredits.ts';
+import { FeatureName } from '../types.ts';
 
-export const Settings: React.FC = () => {
+interface SettingsProps {
+    onSelectFeature?: (feature: FeatureName) => void;
+}
+
+export const Settings: React.FC<SettingsProps> = ({ onSelectFeature }) => {
     const { user } = useAppContext();
+    const { credits, tier, isTrialActive } = useCredits();
     const [apiKey, setApiKey] = useState(() => localStorage.getItem('PROBOOST_USER_API_KEY') || '');
-    const [tier, setTier] = useState('Authority'); // Simulated current tier
     const [saveStatus, setSaveStatus] = useState<string | null>(null);
+    const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
+    const [copyStatus, setCopyStatus] = useState<string | null>(null);
+
+    const displayTier = useMemo(() => {
+        const normalized = (tier || 'free').toLowerCase();
+        return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+    }, [tier]);
+
+    const referralLink = useMemo(() => {
+        const refId = user?.id ? user.id.slice(0, 8) : 'guest';
+        return `${window.location.origin}?ref=${refId}`;
+    }, [user?.id]);
 
     const handleSaveKey = () => {
-        localStorage.setItem('PROBOOST_USER_API_KEY', apiKey);
+        const trimmed = apiKey.trim();
+        if (!trimmed) {
+            localStorage.removeItem('PROBOOST_USER_API_KEY');
+            setSaveStatus('Cleared empty key. Using platform default.');
+            setTimeout(() => setSaveStatus(null), 3000);
+            return;
+        }
+        localStorage.setItem('PROBOOST_USER_API_KEY', trimmed);
+        setApiKey(trimmed);
         setSaveStatus('API Key Updated Successfully');
         setTimeout(() => setSaveStatus(null), 3000);
-        window.location.reload(); // Refresh to update the singleton client
     };
 
     const handleClearKey = () => {
@@ -26,7 +50,18 @@ export const Settings: React.FC = () => {
     };
 
     const handleManagePayment = (method: string) => {
-        alert(`Opening ${method} account settings...`);
+        setPaymentStatus(`${method} account management is not connected yet.`);
+        setTimeout(() => setPaymentStatus(null), 4000);
+    };
+
+    const handleCopyReferral = async () => {
+        try {
+            await navigator.clipboard.writeText(referralLink);
+            setCopyStatus('Copied!');
+        } catch {
+            setCopyStatus('Failed to copy');
+        }
+        setTimeout(() => setCopyStatus(null), 2500);
     };
 
     return (
@@ -52,18 +87,25 @@ export const Settings: React.FC = () => {
                     <h3 className="text-xs font-black uppercase tracking-[0.2em] text-slate-400 mb-6">Current Subscription</h3>
                     <div className="flex items-center justify-between mb-8">
                         <div>
-                            <p className="text-3xl font-black text-primary-600">{tier}</p>
-                            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-1">Active Monthly Plan</p>
+                            <p className="text-3xl font-black text-primary-600">{displayTier}</p>
+                            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mt-1">
+                                {isTrialActive ? '24h Free Trial Active' : tier === 'free' ? 'Free Plan' : 'Active Plan'}
+                            </p>
                         </div>
-                        <Button variant="secondary" className="text-[10px] uppercase font-black">Upgrade</Button>
+                        <Button
+                            variant="secondary"
+                            className="text-[10px] uppercase font-black"
+                            onClick={() => onSelectFeature?.(FeatureName.Resources)}
+                        >
+                            Upgrade
+                        </Button>
                     </div>
                     <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-700">
-                        <div className="flex justify-between items-center mb-2">
-                            <span className="text-[10px] font-black uppercase text-slate-400">Monthly Token Usage</span>
-                            <span className="text-[10px] font-bold text-slate-600">62%</span>
-                        </div>
-                        <div className="w-full h-2 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                            <div className="h-full bg-primary-500 w-[62%]" />
+                        <div className="flex justify-between items-center">
+                            <span className="text-[10px] font-black uppercase text-slate-400">Available Credits</span>
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                {user ? (credits ?? '—') : 'Sign in to view'}
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -97,6 +139,11 @@ export const Settings: React.FC = () => {
                             </div>
                             <button onClick={() => handleManagePayment('Paystack')} className="text-[10px] font-black uppercase text-primary-600 hover:underline">Connect</button>
                         </div>
+                        {paymentStatus && (
+                            <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 text-center uppercase tracking-widest animate-fade-in">
+                                {paymentStatus}
+                            </p>
+                        )}
                     </div>
                 </div>
 
@@ -161,10 +208,12 @@ export const Settings: React.FC = () => {
                         <div className="flex gap-4 p-2 bg-white/5 border border-white/10 rounded-2xl">
                             <input
                                 readOnly
-                                value={`https://proboost.ai?ref=user_${Math.random().toString(36).substr(2, 6)}`}
+                                value={referralLink}
                                 className="bg-transparent border-none text-white flex-grow px-4 text-sm font-mono focus:ring-0"
                             />
-                            <Button className="h-10 px-8 text-[10px] font-black uppercase tracking-widest">Copy Link</Button>
+                            <Button onClick={handleCopyReferral} className="h-10 px-8 text-[10px] font-black uppercase tracking-widest">
+                                {copyStatus || 'Copy Link'}
+                            </Button>
                         </div>
                     </div>
                 </div>
