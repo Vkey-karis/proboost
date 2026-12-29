@@ -63,7 +63,13 @@ set search_path = public
 as $$
 begin
   insert into public.profiles (id, email, full_name, credits, tier)
-  values (new.id, new.email, new.raw_user_meta_data->>'full_name', 50, 'free')
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name', ''),
+    50,
+    'free'
+  )
   on conflict (id) do nothing;
   return new;
 end;
@@ -74,6 +80,20 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
+
+-- Backfill profiles for any users who signed up before the trigger existed
+insert into public.profiles (id, email, full_name, credits, tier)
+select
+  u.id,
+  u.email,
+  coalesce(u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', ''),
+  50,
+  'free'
+from auth.users u
+where not exists (
+  select 1 from public.profiles p where p.id = u.id
+)
+on conflict (id) do nothing;
 
 -- Function to safely decrease credits atomically
 create or replace function public.decrease_credits(amount int)
