@@ -60,6 +60,33 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'Unauthorized: invalid or expired session.' }, 401);
   }
 
+  // Enforce 24-hour free trial OR paid tier server-side (using server clock)
+  const twentyFourHoursMs = 24 * 60 * 60 * 1000;
+  const createdAtMs = user.created_at ? new Date(user.created_at).getTime() : 0;
+  const isTrialActive = createdAtMs > 0 && (Date.now() - createdAtMs) < twentyFourHoursMs;
+
+  if (!isTrialActive) {
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('tier')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (profileError) {
+      return jsonResponse({ error: 'Unable to verify subscription status.' }, 500);
+    }
+
+    const tier = (profile?.tier || 'free').toLowerCase();
+    const hasPaidTier = tier === 'hunter' || tier === 'authority' || tier === 'agency';
+
+    if (!hasPaidTier) {
+      return jsonResponse(
+        { error: 'Your 24-hour free trial has ended. Please upgrade your plan to continue.' },
+        403
+      );
+    }
+  }
+
   let payload: {
     action?: 'generateContent' | 'generateImages';
     model?: string;
