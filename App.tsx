@@ -123,7 +123,7 @@ const App: React.FC = () => {
       [FeatureName.Auth]: { title: "Sign In | ProBoost", description: "Sign in to access your AI career tools." },
       [FeatureName.History]: { title: "Project History | ProBoost", description: "View your past interview guides, job searches, and optimized profiles." },
     };
-    return map[feature] || { title: "ProBoost AI", description: "Your friendly AI career career." };
+    return map[feature] || { title: "ProBoost AI", description: "Your friendly AI career helper." };
   };
 
   const meta = getPageMeta(activeFeature);
