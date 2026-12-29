@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { supabase } from '../services/supabaseClient.ts';
+import { supabase, isSupabaseConfigured } from '../services/supabaseClient.ts';
 import { useAppContext } from '../contexts/AppContext.tsx';
 
 export const useCredits = () => {
@@ -7,7 +7,10 @@ export const useCredits = () => {
     const [loading, setLoading] = useState(false);
 
     const fetchCredits = useCallback(async () => {
-        if (!user) return;
+        if (!user || !isSupabaseConfigured) {
+            setTierLoaded(true);
+            return;
+        }
 
         try {
             const { data, error } = await supabase

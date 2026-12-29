@@ -1,4 +1,4 @@
-import { supabase } from './supabaseClient';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 import type { User, AuthError } from '@supabase/supabase-js';
 
 export interface AuthResponse {
@@ -135,6 +135,7 @@ export class AuthService {
      * Get the current authenticated user
      */
     static async getCurrentUser(): Promise<User | null> {
+        if (!isSupabaseConfigured) return null;
         try {
             const { data: { user } } = await supabase.auth.getUser();
             return user;
@@ -148,6 +149,15 @@ export class AuthService {
      * Listen for authentication state changes
      */
     static onAuthStateChange(callback: (user: User | null) => void) {
+        if (!isSupabaseConfigured) {
+            return {
+                data: {
+                    subscription: {
+                        unsubscribe: () => {},
+                    },
+                },
+            };
+        }
         return supabase.auth.onAuthStateChange((_event, session) => {
             callback(session?.user || null);
         });
