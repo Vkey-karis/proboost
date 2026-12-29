@@ -1,6 +1,5 @@
 
 import React, { useState, useCallback, useEffect, Suspense } from 'react';
-import { Helmet } from 'react-helmet-async';
 import { Header } from './components/Header.tsx';
 import { Footer } from './components/Footer.tsx';
 import { FeatureName } from './types.ts';
@@ -199,15 +198,13 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-900 transition-colors duration-300 relative">
-      <Helmet>
-        <title>{meta.title}</title>
-        <meta name="description" content={meta.description} />
-        <meta property="og:title" content={meta.title} />
-        <meta property="og:description" content={meta.description} />
-        <meta property="og:type" content="website" />
-        <meta name="twitter:card" content="summary_large_image" />
-        <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
-      </Helmet>
+      <title>{meta.title}</title>
+      <meta name="description" content={meta.description} />
+      <meta property="og:title" content={meta.title} />
+      <meta property="og:description" content={meta.description} />
+      <meta property="og:type" content="website" />
+      <meta name="twitter:card" content="summary_large_image" />
+      <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
       <Header onBackToDashboard={handleBackToDashboard} onSelectFeature={setActiveFeature} />
       <BackgroundParticles />
       <main className="flex-grow p-4 sm:p-6 lg:p-8 relative z-10">
