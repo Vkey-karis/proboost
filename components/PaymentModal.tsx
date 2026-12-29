@@ -1,26 +1,26 @@
 import React, { useState } from 'react';
 import { PayPalScriptProvider, PayPalButtons } from '@paypal/react-paypal-js';
-import { Spinner } from './common/Spinner.tsx';
 
 interface PaymentModalProps {
     plan: string;
     price: string;
     onClose: () => void;
-    onSuccess: () => void;
+    onSuccess: (orderId: string) => void;
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({ plan, price, onClose, onSuccess }) => {
     const [success, setSuccess] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // In a real app, you would fetch this from your .env
-    // For the user request, I'm setting up the structure.
-    const clientId = import.meta.env.VITE_PAYPAL_CLIENT_ID || "test";
+    const clientId = import.meta.env.VITE_PAYPAL_CLIENT_ID || '';
+    const isConfigured = clientId.trim().length > 0 && clientId !== 'test';
+    const numericPrice = Number.parseFloat(price.replace(/[^0-9.]/g, ''));
+    const hasValidPrice = Number.isFinite(numericPrice) && numericPrice > 0;
 
     const handleApprove = (orderId: string) => {
         setSuccess(true);
         setTimeout(() => {
-            onSuccess();
+            onSuccess(orderId);
             onClose();
         }, 2000);
     };
@@ -44,40 +44,50 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({ plan, price, onClose
                         </div>
 
                         <div className="space-y-4">
-                            {clientId === "test" && (
-                                <div className="p-3 bg-yellow-50 text-yellow-800 text-xs rounded-lg mb-4 text-center">
-                                    Simulator Mode (No Client ID provided yet)
+                            {!isConfigured || !hasValidPrice ? (
+                                <div className="p-4 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200 text-xs rounded-xl border border-amber-200 dark:border-amber-800 text-center">
+                                    {!isConfigured
+                                        ? 'Payments are not configured yet. Please set VITE_PAYPAL_CLIENT_ID to enable checkout.'
+                                        : 'Invalid plan price. Please close and select a valid plan.'}
                                 </div>
-                            )}
-
-                            <PayPalScriptProvider options={{ clientId: clientId, currency: "USD" }}>
-                                <PayPalButtons
-                                    style={{ layout: "vertical", shape: "rect", borderRadius: 12, label: "pay" }}
-                                    createOrder={(data, actions) => {
-                                        return actions.order.create({
-                                            intent: "CAPTURE",
-                                            purchase_units: [
-                                                {
-                                                    amount: {
-                                                        value: price.replace('$', ''),
-                                                        currency_code: "USD"
+                            ) : (
+                                <PayPalScriptProvider options={{ clientId, currency: "USD" }}>
+                                    <PayPalButtons
+                                        style={{ layout: "vertical", shape: "rect", borderRadius: 12, label: "pay" }}
+                                        createOrder={(_data, actions) => {
+                                            return actions.order.create({
+                                                intent: "CAPTURE",
+                                                purchase_units: [
+                                                    {
+                                                        amount: {
+                                                            value: numericPrice.toFixed(2),
+                                                            currency_code: "USD"
+                                                        },
+                                                        description: `${plan} Plan Subscription`
                                                     },
-                                                    description: `${plan} Plan Subscription`
-                                                },
-                                            ],
-                                        });
-                                    }}
-                                    onApprove={async (data, actions) => {
-                                        return actions.order!.capture().then((details) => {
-                                            handleApprove(details.id!);
-                                        });
-                                    }}
-                                    onError={(err) => {
-                                        console.error("PayPal Error:", err);
-                                        setError("Payment failed. Please try again.");
-                                    }}
-                                />
-                            </PayPalScriptProvider>
+                                                ],
+                                            });
+                                        }}
+                                        onApprove={async (_data, actions) => {
+                                            if (!actions.order) {
+                                                setError("Unable to finalize payment order. Please try again.");
+                                                return;
+                                            }
+                                            try {
+                                                const details = await actions.order.capture();
+                                                handleApprove(details.id || 'unknown');
+                                            } catch (err) {
+                                                console.error("PayPal Capture Error:", err);
+                                                setError("Payment capture failed. Please try again.");
+                                            }
+                                        }}
+                                        onError={(err) => {
+                                            console.error("PayPal Error:", err);
+                                            setError("Payment failed. Please try again.");
+                                        }}
+                                    />
+                                </PayPalScriptProvider>
+                            )}
 
                             {error && <p className="text-center text-red-500 text-xs font-bold mt-2">{error}</p>}
                         </div>

@@ -1,8 +1,7 @@
 
 import React, { useState } from 'react';
 import { FeatureName } from '../types.ts';
-import { Button } from './common/Button.tsx';
-import { Spinner } from './common/Spinner.tsx';
+import { useCredits } from '../hooks/useCredits.ts';
 
 const FeatureItem: React.FC<{ label: string; included: boolean; highlight?: boolean; premium?: boolean }> = ({ label, included, highlight, premium }) => (
     <div className="flex items-center gap-3 py-2 border-b border-slate-100 dark:border-slate-800/50 last:border-0">
@@ -74,8 +73,10 @@ import { PaymentModal } from './PaymentModal.tsx';
 // ... (imports remain)
 
 export const Resources: React.FC<ResourcesProps> = ({ onSelectFeature, onBack }) => {
+    const { fetchCredits } = useCredits();
     const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
     const [planPrice, setPlanPrice] = useState<string>('');
+    const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
 
     const handlePlanSelect = (plan: string, price: string) => {
         setSelectedPlan(plan);
@@ -85,6 +86,11 @@ export const Resources: React.FC<ResourcesProps> = ({ onSelectFeature, onBack })
     return (
         <div className="max-w-7xl mx-auto py-12 px-4 sm:px-6">
             <BackButton onClick={onBack} />
+            {paymentNotice && (
+                <div className="mb-8 p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-sm font-medium text-center">
+                    {paymentNotice}
+                </div>
+            )}
             <header className="text-center mb-24 animate-fade-in">
                 <div className="inline-block px-6 py-2 mb-8 text-[10px] font-black uppercase tracking-[0.4em] bg-primary-600 text-white rounded-full shadow-2xl">
                     Pick a Plan
@@ -103,9 +109,11 @@ export const Resources: React.FC<ResourcesProps> = ({ onSelectFeature, onBack })
                     plan={selectedPlan}
                     price={planPrice}
                     onClose={() => setSelectedPlan(null)}
-                    onSuccess={() => {
-                        // Here you would likely update the user's subscription status in Supabase
-                        console.log('Payment success for', selectedPlan);
+                    onSuccess={(orderId) => {
+                        setPaymentNotice(
+                            `Payment received for ${selectedPlan} (Order: ${orderId}). Server-side verification is required to activate the upgraded tier.`
+                        );
+                        fetchCredits();
                     }}
                 />
             )}
