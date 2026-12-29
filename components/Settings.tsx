@@ -64,6 +64,17 @@ export const Settings: React.FC<SettingsProps> = ({ onSelectFeature }) => {
         setTimeout(() => setCopyStatus(null), 2500);
     };
 
+    const memberSince = useMemo(() => {
+        if (!user?.created_at) return null;
+        const parsed = new Date(user.created_at);
+        if (Number.isNaN(parsed.getTime())) return null;
+        return parsed.toLocaleDateString(undefined, {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+        });
+    }, [user?.created_at]);
+
     return (
         <div className="max-w-4xl mx-auto space-y-12 py-12">
             <header>
@@ -76,6 +87,11 @@ export const Settings: React.FC<SettingsProps> = ({ onSelectFeature }) => {
                             {user?.user_metadata?.full_name || 'Account Settings'}
                         </h1>
                         <p className="text-slate-500 font-medium">{user?.email || 'Manage your preferences'}</p>
+                        {memberSince && (
+                            <p className="text-xs font-semibold text-slate-400 mt-1">
+                                Member since {memberSince}
+                            </p>
+                        )}
                     </div>
                 </div>
                 <p className="text-slate-500 font-medium border-t border-slate-200 dark:border-slate-700 pt-6 mt-6">Manage your subscription, API keys, and partner earnings.</p>
