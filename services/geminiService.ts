@@ -29,7 +29,7 @@ const getApiKey = () => {
   if (userKey && userKey.trim().length > 10) return userKey;
 
   // Fall back to environment variable (VITE_ prefix for client-side access)
-  const envKey = import.meta.env.VITE_GEMINI_API_KEY || process.env.API_KEY;
+  const envKey = import.meta.env.VITE_GEMINI_API_KEY;
   return envKey;
 };
 
