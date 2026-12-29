@@ -12,10 +12,13 @@ interface AppContextType {
   toggleTheme: () => void;
   t: (key: string) => string;
   user: User | null;
+  authResolved: boolean;
   credits: number | null;
   setCredits: React.Dispatch<React.SetStateAction<number | null>>;
   tier: string;
   setTier: React.Dispatch<React.SetStateAction<string>>;
+  tierLoaded: boolean;
+  setTierLoaded: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -53,24 +56,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [user, setUser] = useState<User | null>(null);
+  const [authResolved, setAuthResolved] = useState<boolean>(false);
+  const [credits, setCredits] = useState<number | null>(null);
+  const [tier, setTier] = useState<string>('free');
+  const [tierLoaded, setTierLoaded] = useState<boolean>(false);
 
   useEffect(() => {
+    let active = true;
+
     // Check current session
-    AuthService.getCurrentUser().then(setUser);
+    AuthService.getCurrentUser().then((currentUser) => {
+      if (!active) return;
+      setUser(currentUser);
+      setAuthResolved(true);
+      if (!currentUser) {
+        setCredits(null);
+        setTier('free');
+        setTierLoaded(false);
+      }
+    });
 
     // Subscribe to changes
-    const { data: { subscription } } = AuthService.onAuthStateChange(setUser);
+    const { data: { subscription } } = AuthService.onAuthStateChange((nextUser) => {
+      setUser(nextUser);
+      setAuthResolved(true);
+      if (!nextUser) {
+        setCredits(null);
+        setTier('free');
+        setTierLoaded(false);
+      }
+    });
 
     return () => {
+      active = false;
       subscription.unsubscribe();
     };
   }, []);
 
-  const [credits, setCredits] = useState<number | null>(null);
-  const [tier, setTier] = useState<string>('free');
-
   return (
-    <AppContext.Provider value={{ language, setLanguage, theme, toggleTheme, t, user, credits, setCredits, tier, setTier }}>
+    <AppContext.Provider
+      value={{
+        language,
+        setLanguage,
+        theme,
+        toggleTheme,
+        t,
+        user,
+        authResolved,
+        credits,
+        setCredits,
+        tier,
+        setTier,
+        tierLoaded,
+        setTierLoaded,
+      }}
+    >
       {children}
     </AppContext.Provider>
   );

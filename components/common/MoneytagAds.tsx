@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useAppContext } from '../../contexts/AppContext.tsx';
 import { useCredits } from '../../hooks/useCredits.ts';
 
@@ -30,43 +30,34 @@ const ZONES = [
 ];
 
 export const MoneytagAds: React.FC = () => {
-  const { user } = useAppContext();
-  const { tier } = useCredits();
+  const { user, authResolved } = useAppContext();
+  const { tier, tierLoaded } = useCredits();
   const injected = useRef(false);
 
-  // Show ads only to free/unauthenticated users
-  // Wait until auth state is resolved (user !== undefined) before deciding
+  // Wait until auth resolves and, for signed-in users, profile tier finishes loading
+  const isReady = authResolved && (!user || tierLoaded);
   const isPaidUser = tier === 'hunter' || tier === 'authority' || tier === 'agency';
 
   useEffect(() => {
-    // Don't inject if already done or if user is paying
-    if (injected.current || isPaidUser) return;
-
-    // If user is still loading (unlikely but safe), wait
-    // user === null means "resolved: not logged in" → show ads
-    // user === undefined means "still loading" in some patterns
-    // Since AppContext initialises user as null, null = not logged in = free → show ads
+    if (!isReady || injected.current || isPaidUser) return;
 
     ZONES.forEach(({ zone, src }) => {
       const existing = document.querySelector(`script[data-monetag-zone="${zone}"]`);
       if (existing) return; // don't double-inject on hot reload
 
-      const s = (document.body || document.documentElement).appendChild(
-        document.createElement('script')
-      );
+      const s = document.createElement('script');
       s.dataset.zone = zone;
       s.dataset.monetagZone = zone; // our own marker for dedup check
-      (s as HTMLScriptElement).src = src;
-      (s as HTMLScriptElement).async = true;
+      s.src = src;
+      s.async = true;
+      (document.body || document.documentElement).appendChild(s);
     });
 
     injected.current = true;
-  }, [isPaidUser]);
+  }, [isReady, isPaidUser]);
 
   // This component renders nothing visible
   return null;
 };
 
-// Re-export for convenience
-import React from 'react';
 export default MoneytagAds;

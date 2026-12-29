@@ -3,7 +3,7 @@ import { supabase } from '../services/supabaseClient.ts';
 import { useAppContext } from '../contexts/AppContext.tsx';
 
 export const useCredits = () => {
-    const { user, credits, setCredits, tier, setTier } = useAppContext();
+    const { user, credits, setCredits, tier, setTier, tierLoaded, setTierLoaded } = useAppContext();
     const [loading, setLoading] = useState(false);
 
     const fetchCredits = useCallback(async () => {
@@ -24,8 +24,10 @@ export const useCredits = () => {
             }
         } catch (err) {
             console.error('Error fetching credits:', err);
+        } finally {
+            setTierLoaded(true);
         }
-    }, [user, setCredits, setTier]);
+    }, [user, setCredits, setTier, setTierLoaded]);
 
     // Initial fetch
     useEffect(() => {
@@ -54,10 +56,10 @@ export const useCredits = () => {
             return true; // Free trial, no deduction
         }
 
+        const oldCredits = credits;
         setLoading(true);
         try {
             // Optimistic update
-            const oldCredits = credits;
             setCredits(prev => (prev || 0) - cost);
 
             const { data, error } = await supabase
@@ -73,6 +75,7 @@ export const useCredits = () => {
             return true;
         } catch (err) {
             console.error("Credit deduction error:", err);
+            setCredits(oldCredits);
             return false;
         } finally {
             setLoading(false);
@@ -82,6 +85,7 @@ export const useCredits = () => {
     return {
         credits,
         tier,
+        tierLoaded,
         loading,
         fetchCredits,
         checkCredits,
