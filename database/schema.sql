@@ -1,57 +1,104 @@
 -- Create a table for public profiles linked to auth.users
-create table profiles (
+create table if not exists profiles (
   id uuid references auth.users not null primary key,
   email text,
   full_name text,
-  credits int default 50,
-  tier text default 'free',
+  credits int not null default 50 check (credits >= 0),
+  tier text not null default 'free' check (tier in ('free', 'hunter', 'authority', 'agency')),
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
 -- Enable Row Level Security (RLS)
 alter table profiles enable row level security;
 
--- Create policies
-create policy "Public profiles are viewable by everyone." on profiles
-  for select using (true);
+-- Create policies (users may only access their own profile)
+drop policy if exists "Public profiles are viewable by everyone." on profiles;
+drop policy if exists "Users can view their own profile." on profiles;
+create policy "Users can view their own profile." on profiles
+  for select using (auth.uid() = id);
 
+drop policy if exists "Users can insert their own profile." on profiles;
 create policy "Users can insert their own profile." on profiles
-  for insert with check (auth.uid() = id);
+  for insert with check (auth.uid() = id and credits = 50 and tier = 'free');
 
+drop policy if exists "Users can update own profile." on profiles;
 create policy "Users can update own profile." on profiles
-  for update using (auth.uid() = id);
+  for update using (auth.uid() = id)
+  with check (auth.uid() = id);
 
--- Function to handle new user signup
-create function public.handle_new_user()
-returns trigger as $$
+-- Prevent authenticated clients from modifying billing/privilege fields directly
+create or replace function public.prevent_profile_privilege_escalation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
 begin
-  insert into public.profiles (id, email, full_name, credits)
-  values (new.id, new.email, new.raw_user_meta_data->>'full_name', 50);
+  if current_setting('role', true) <> 'service_role' and session_user not in ('postgres', 'supabase_admin') then
+    if new.credits is distinct from old.credits then
+      raise exception 'Credits cannot be modified directly.';
+    end if;
+    if new.tier is distinct from old.tier then
+      raise exception 'Subscription tier cannot be modified directly.';
+    end if;
+    if new.email is distinct from old.email then
+      raise exception 'Email cannot be modified directly.';
+    end if;
+  end if;
   return new;
 end;
-$$ language plpgsql security definer;
+$$;
+
+drop trigger if exists enforce_profile_immutable_fields on profiles;
+create trigger enforce_profile_immutable_fields
+  before update on profiles
+  for each row execute procedure public.prevent_profile_privilege_escalation();
+
+-- Function to handle new user signup
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, full_name, credits, tier)
+  values (new.id, new.email, new.raw_user_meta_data->>'full_name', 50, 'free')
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
 
 -- Trigger to call handle_new_user on signup
+drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
 
--- Function to safely decrease credits
-create or replace function decrease_credits(amount int)
+-- Function to safely decrease credits atomically
+create or replace function public.decrease_credits(amount int)
 returns boolean
 language plpgsql
 security definer
+set search_path = public
 as $$
 declare
   current_credits int;
 begin
-  -- Get current credits
-  select credits into current_credits from profiles where id = auth.uid();
-  
-  -- Check if user has enough credits
-  if current_credits >= amount then
-    -- Deduct credits
-    update profiles set credits = credits - amount where id = auth.uid();
+  if auth.uid() is null or amount is null or amount <= 0 then
+    return false;
+  end if;
+
+  -- Lock row to prevent concurrent double-spend
+  select credits into current_credits
+  from public.profiles
+  where id = auth.uid()
+  for update;
+
+  if current_credits is not null and current_credits >= amount then
+    update public.profiles
+    set credits = credits - amount
+    where id = auth.uid();
     return true;
   else
     return false;
