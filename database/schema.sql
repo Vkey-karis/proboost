@@ -33,18 +33,25 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  req_role text := coalesce(current_setting('role', true), '');
+  allow_credit_deduction boolean := coalesce(current_setting('app.allow_credit_deduction', true), '') = 'on';
 begin
-  if current_setting('role', true) <> 'service_role' and session_user not in ('postgres', 'supabase_admin') then
-    if new.credits is distinct from old.credits then
-      raise exception 'Credits cannot be modified directly.';
-    end if;
-    if new.tier is distinct from old.tier then
-      raise exception 'Subscription tier cannot be modified directly.';
-    end if;
-    if new.email is distinct from old.email then
-      raise exception 'Email cannot be modified directly.';
-    end if;
+  -- Allow server-side service role and direct SQL Editor/admin sessions
+  if req_role = 'service_role' or session_user in ('postgres', 'supabase_admin') then
+    return new;
   end if;
+
+  if new.credits is distinct from old.credits and not allow_credit_deduction then
+    raise exception 'Credits cannot be modified directly.';
+  end if;
+  if new.tier is distinct from old.tier then
+    raise exception 'Subscription tier cannot be modified directly.';
+  end if;
+  if new.email is distinct from old.email then
+    raise exception 'Email cannot be modified directly.';
+  end if;
+
   return new;
 end;
 $$;
@@ -116,6 +123,8 @@ begin
   for update;
 
   if current_credits is not null and current_credits >= amount then
+    -- Permit credit update only for the duration of this transaction
+    perform set_config('app.allow_credit_deduction', 'on', true);
     update public.profiles
     set credits = credits - amount
     where id = auth.uid();
