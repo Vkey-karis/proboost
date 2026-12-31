@@ -169,9 +169,15 @@ Deno.serve(async (req) => {
             config: attempt.config as never,
           });
 
+          const attemptHasTools = Boolean(attempt.config && 'tools' in attempt.config && attempt.config.tools);
+          const groundingChunks = (response.candidates?.[0] as { groundingMetadata?: { groundingChunks?: unknown[] } } | undefined)
+            ?.groundingMetadata?.groundingChunks;
+          const grounded = attemptHasTools && Array.isArray(groundingChunks) && groundingChunks.length > 0;
+
           return jsonResponse({
             text: response.text ?? '',
             candidates: response.candidates ?? [],
+            grounded,
           });
         } catch (err) {
           lastError = err;
