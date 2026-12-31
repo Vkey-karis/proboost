@@ -64,11 +64,18 @@ const invokeGeminiProxy = async <T>(body: Record<string, unknown>): Promise<T> =
   return data as T;
 };
 
-const callGeminiContent = async (params: { model: string; contents: unknown; config?: Record<string, unknown> }): Promise<{ text: string; candidates?: any[] }> => {
+const callGeminiContent = async (params: { model: string; contents: unknown; config?: Record<string, unknown> }): Promise<{ text: string; candidates?: any[]; grounded?: boolean }> => {
   const byokClient = getByokClient();
   if (byokClient) {
     const response = await executeSafe(() => byokClient.models.generateContent(params as never));
-    return { text: response.text || '', candidates: response.candidates };
+    const groundingChunks = (response.candidates?.[0] as { groundingMetadata?: { groundingChunks?: unknown[] } } | undefined)
+      ?.groundingMetadata?.groundingChunks;
+    const hasTools = Boolean(params.config && 'tools' in params.config && params.config.tools);
+    return {
+      text: response.text || '',
+      candidates: response.candidates,
+      grounded: hasTools && Array.isArray(groundingChunks) && groundingChunks.length > 0,
+    };
   }
   return executeSafe(() => invokeGeminiProxy({ action: 'generateContent', ...params }));
 };
@@ -400,7 +407,27 @@ export const generateInterviewGuide = async (jobDetails: string, companyName?: s
 };
 
 export const searchLiveJobs = async (profileSummary: string, location: string): Promise<JobSearchResult> => {
-  const prompt = `Please find 5 active jobs for someone who says: "${profileSummary}" in "${location}". Give them some simple advice too. ${ROI_PROMPT_TEMPLATE} ${READABILITY_GUIDELINES}`;
+  const today = new Date();
+  const todayIso = today.toISOString().split('T')[0];
+  const cutoffDate = new Date(today.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+
+  const prompt = `
+    TODAY'S DATE: ${todayIso}
+    Find up to 5 CURRENTLY ACTIVE, OPEN job listings posted on or after ${cutoffDate} (within the last 30 days) for someone with this profile: "${profileSummary}" in "${location}".
+
+    STRICT FRESHNESS & ACCURACY RULES:
+    - Search live job boards (LinkedIn, Indeed, Greenhouse, Lever, Ashby, Workday, or official company career pages).
+    - ONLY include listings that are currently open and accepting applications as of ${todayIso}.
+    - EXCLUDE any listing that says "closed", "expired", "no longer accepting applications", "filled", or is older than 30 days.
+    - NEVER invent or guess URLs. Only return direct URLs found in your search results.
+    - For "postedDate", include the exact posting date or relative age (e.g., "Posted 3 days ago" or "${todayIso}"). If the date is unknown, write "Verify listing date".
+    - If fewer than 5 active recent jobs are found, return only the verified active ones (do NOT pad with old or made-up roles).
+
+    Give them some simple advice in "marketAnalysis".
+    ${ROI_PROMPT_TEMPLATE}
+    ${READABILITY_GUIDELINES}
+  `;
+
   const response = await callGeminiContent({
     model: SMART_MODEL,
     contents: prompt,
@@ -420,9 +447,10 @@ export const searchLiveJobs = async (profileSummary: string, location: string): 
                 location: { type: Type.STRING },
                 url: { type: Type.STRING },
                 snippet: { type: Type.STRING },
-                salaryEstimate: { type: Type.STRING }
+                salaryEstimate: { type: Type.STRING },
+                postedDate: { type: Type.STRING }
               },
-              required: ['title', 'company', 'location', 'url', 'snippet']
+              required: ['title', 'company', 'location', 'url', 'snippet', 'postedDate']
             }
           },
           marketAnalysis: { type: Type.STRING },
@@ -441,7 +469,29 @@ export const searchLiveJobs = async (profileSummary: string, location: string): 
       }
     }
   });
-  return JSON.parse(response.text.trim());
+
+  const parsed = JSON.parse(response.text.trim()) as JobSearchResult;
+  const groundingChunks = (response.candidates?.[0] as { groundingMetadata?: { groundingChunks?: Array<{ web?: { title?: string; uri?: string } }> } } | undefined)
+    ?.groundingMetadata?.groundingChunks || [];
+  const groundingSources = groundingChunks
+    .map(c => c.web)
+    .filter((w): w is { title: string; uri: string } => Boolean(w?.uri && w?.title));
+
+  // Filter out malformed/non-http URLs and deduplicate by URL
+  const seenUrls = new Set<string>();
+  const validJobs = (parsed.jobs || []).filter(job => {
+    if (!job?.url || !/^https?:\/\//i.test(job.url)) return false;
+    if (seenUrls.has(job.url)) return false;
+    seenUrls.add(job.url);
+    return true;
+  });
+
+  return {
+    ...parsed,
+    jobs: validJobs,
+    grounded: Boolean(response.grounded),
+    groundingSources,
+  };
 };
 
 export const generateTrendingPosts = async (topic: string, persona: Persona): Promise<TrendingPostResult> => {

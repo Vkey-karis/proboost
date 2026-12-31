@@ -102,9 +102,12 @@ export interface JobSearchResult {
         url: string;
         snippet: string;
         salaryEstimate?: string;
+        postedDate?: string;
     }[];
     marketAnalysis: string;
     roi: ROIAnalysis;
+    grounded?: boolean;
+    groundingSources?: GroundingSource[];
 }
 
 export interface JobDescriptionAssets {

@@ -267,6 +267,12 @@ export const JobSearchTool: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         <div className="space-y-12 animate-fade-in">
           {result.roi && <ValueQuantifierCard roi={result.roi} />}
 
+          {result.grounded === false && (
+            <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-sm font-medium">
+              Live web verification was temporarily unavailable for this search, so these results could not be confirmed as currently open. Please click <strong>Verify on Google</strong> before applying.
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-12">
             <div className="lg:col-span-2 space-y-8">
               <div className="flex items-center justify-between px-4">
@@ -274,6 +280,11 @@ export const JobSearchTool: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   <div className="w-3 h-8 bg-primary-500 rounded-full" />
                   Roles you might love
                 </h3>
+                {result.grounded && (
+                  <span className="px-4 py-1.5 rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 text-[10px] font-black uppercase tracking-widest">
+                    Live Web Verified
+                  </span>
+                )}
               </div>
               {jobsList.map((job, i) => (
                 <div key={i} className="bg-white dark:bg-slate-800 p-10 rounded-[3rem] shadow-xl border border-slate-100 dark:border-slate-700 hover:border-primary-400 hover:shadow-2xl transition-all group relative overflow-hidden">
@@ -281,6 +292,11 @@ export const JobSearchTool: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                     <div className="space-y-1">
                       <h4 className="font-black text-2xl text-slate-900 dark:text-white group-hover:text-primary-600 transition-colors leading-tight">{job.title || 'Job Listing'}</h4>
                       <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">{job.company || 'Someone Great'} • {job.location || 'Anywhere'}</p>
+                      {job.postedDate && (
+                        <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 pt-1">
+                          {job.postedDate}
+                        </p>
+                      )}
                     </div>
                     <div className="flex flex-col items-end gap-3">
                       {job.salaryEstimate && (
