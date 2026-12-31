@@ -89,15 +89,9 @@ export const JobSearchTool: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     setIsLoading(true);
     setError(null);
 
-    const success = await deductCredits(2);
-    if (!success) {
-      setIsLoading(false);
-      alert("Failed to process credits. Please try again.");
-      return;
-    }
-
     try {
       const data = await searchLiveJobs(profileSummary, location);
+      await deductCredits(2);
       setResult(data);
       addHistoryItem({
         featureType: FeatureName.JobSearch,
@@ -105,7 +99,14 @@ export const JobSearchTool: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         output: data
       });
     } catch (err) {
-      setError("I'm sorry, I had trouble reaching the job boards. Could you try one more time?");
+      const message = err instanceof Error ? err.message : '';
+      if (message.toLowerCase().includes('quota') || message.includes('429')) {
+        setError("AI service is temporarily busy (rate limit reached). Please wait a moment and try again. No credits were deducted.");
+      } else if (message.toLowerCase().includes('trial has ended')) {
+        setError(message);
+      } else {
+        setError("I'm sorry, I had trouble reaching the job boards. Could you try one more time? No credits were deducted.");
+      }
     } finally {
       setIsLoading(false);
     }

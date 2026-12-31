@@ -42,7 +42,21 @@ const invokeGeminiProxy = async <T>(body: Record<string, unknown>): Promise<T> =
   }
   const { data, error } = await supabase.functions.invoke('gemini', { body });
   if (error) {
-    throw new Error(error.message || "AI request failed. Please sign in and try again.");
+    let message = error.message || "AI request failed. Please sign in and try again.";
+    let status: number | undefined;
+    const context = (error as { context?: Response }).context;
+    if (context && typeof context.json === 'function') {
+      status = context.status;
+      try {
+        const errBody = await context.json();
+        if (errBody?.error) message = errBody.error;
+      } catch {
+        // ignore JSON parse errors
+      }
+    }
+    const err = new Error(message) as Error & { status?: number };
+    if (status) err.status = status;
+    throw err;
   }
   if (data && typeof data === 'object' && 'error' in data && (data as { error?: string }).error) {
     throw new Error((data as { error: string }).error);
@@ -68,9 +82,9 @@ const callGeminiImages = async (params: { model: string; prompt: string; config?
   return executeSafe(() => invokeGeminiProxy({ action: 'generateImages', ...params }));
 };
 
-const FAST_MODEL = 'gemini-flash-lite-latest';
-const SMART_MODEL = 'gemini-3-flash-preview';
-const PRO_THINKING_MODEL = 'gemini-3-pro-preview';
+const FAST_MODEL = 'gemini-2.5-flash-lite';
+const SMART_MODEL = 'gemini-2.5-flash';
+const PRO_THINKING_MODEL = 'gemini-2.5-flash';
 
 // --- Rate Limiting & Error Handling ---
 
@@ -112,7 +126,7 @@ class RequestQueue {
 
 const requestQueue = new RequestQueue();
 
-const retryWithBackoff = async <T>(fn: () => Promise<T>, retries = 3, delay = 1000): Promise<T> => {
+const retryWithBackoff = async <T>(fn: () => Promise<T>, retries = 1, delay = 1500): Promise<T> => {
   try {
     return await fn();
   } catch (error: any) {
