@@ -214,7 +214,7 @@ const App: React.FC = () => {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <MoneytagAds />
+      {/* <MoneytagAds /> */}
       <Footer onSelectFeature={setActiveFeature} />
       <ScrollToTop />
     </div>
